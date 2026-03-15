@@ -1,7 +1,7 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   images: {
-    domains: ['your-project.supabase.co'],
+    domains: ['firebasestorage.googleapis.com', 'storage.googleapis.com'],
   },
   // Remove the api section as it's not needed
   webpack: (config) => {

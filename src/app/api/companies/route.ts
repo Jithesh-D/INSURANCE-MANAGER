@@ -1,45 +1,25 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createServerClient } from '@/lib/supabase/server';
+import { listClaims, listCompanies } from '@/lib/firebase/repository';
 
 export const maxDuration = 30;
 export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest) {
   try {
-    const supabase = createServerClient();
-
-    // Fetch all insurance companies
-    const { data: companies, error } = await supabase
-      .from('insurance_companies')
-      .select('*')
-      .order('name');
-
-    if (error) {
-      console.error('Error fetching companies:', error);
-      return NextResponse.json(
-        { error: 'Failed to fetch companies' },
-        { status: 500 }
-      );
-    }
+    const [companies, claims] = await Promise.all([listCompanies(), listClaims()]);
 
     // Get claim counts for each company
-    const companiesWithStats = await Promise.all(
-      (companies || []).map(async (company) => {
-        const { data: claims } = await supabase
-          .from('claims')
-          .select('status')
-          .eq('company_id', company.id);
-
+    const companiesWithStats = companies.map((company) => {
+        const companyClaims = claims.filter((claim) => claim.company_id === company.id);
         return {
           ...company,
           stats: {
-            total: claims?.length || 0,
-            pending: claims?.filter(c => c.status === 'submitted' || c.status === 'under_review').length || 0,
-            approved: claims?.filter(c => c.status === 'approved' || c.status === 'completed').length || 0
+            total: companyClaims.length,
+            pending: companyClaims.filter(c => c.status === 'submitted' || c.status === 'under_review').length,
+            approved: companyClaims.filter(c => c.status === 'approved' || c.status === 'completed').length
           }
         };
-      })
-    );
+      });
 
     return NextResponse.json({
       success: true,

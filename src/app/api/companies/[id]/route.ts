@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createServerClient } from '@/lib/supabase/server';
+import { findCompanyByIdentifier, listClaims } from '@/lib/firebase/repository';
 
 export const maxDuration = 30;
 export const dynamic = 'force-dynamic';
@@ -9,44 +9,24 @@ export async function GET(
   { params }: { params: { id: string } }
 ) {
   try {
-    const supabase = createServerClient();
     const companyId = params.id;
-
-    // Find company by ID or code
-    let query = supabase
-      .from('insurance_companies')
-      .select('*');
-
-    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    
-    if (uuidRegex.test(companyId)) {
-      query = query.eq('id', companyId);
-    } else {
-      query = query.eq('code', companyId.toUpperCase());
-    }
-
-    const { data: company, error } = await query.single();
-
-    if (error || !company) {
+    const company = await findCompanyByIdentifier(companyId);
+    if (!company) {
       return NextResponse.json(
         { error: 'Company not found' },
         { status: 404 }
       );
     }
 
-    // Get claim statistics
-    const { data: claims } = await supabase
-      .from('claims')
-      .select('status, total_requested_amount, total_approved_amount')
-      .eq('company_id', company.id);
+    const claims = (await listClaims()).filter((claim) => claim.company_id === company.id);
 
     const stats = {
-      totalClaims: claims?.length || 0,
-      pendingClaims: claims?.filter(c => ['submitted', 'under_review'].includes(c.status)).length || 0,
-      approvedClaims: claims?.filter(c => ['approved', 'completed'].includes(c.status)).length || 0,
-      rejectedClaims: claims?.filter(c => c.status === 'rejected').length || 0,
-      totalRequested: claims?.reduce((sum, c) => sum + (c.total_requested_amount || 0), 0) || 0,
-      totalApproved: claims?.reduce((sum, c) => sum + (c.total_approved_amount || 0), 0) || 0
+      totalClaims: claims.length,
+      pendingClaims: claims.filter(c => ['submitted', 'under_review'].includes(c.status)).length,
+      approvedClaims: claims.filter(c => ['approved', 'completed'].includes(c.status)).length,
+      rejectedClaims: claims.filter(c => c.status === 'rejected').length,
+      totalRequested: claims.reduce((sum, c) => sum + (c.total_requested_amount || 0), 0),
+      totalApproved: claims.reduce((sum, c) => sum + (c.total_approved_amount || 0), 0)
     };
 
     return NextResponse.json({

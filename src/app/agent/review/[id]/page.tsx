@@ -56,11 +56,13 @@ interface Claim {
   staff_designation: string;
   staff_phone: string;
   staff_email: string;
-  bill_file_url: string;
-  room_photo_url: string;
+  bill_file_url?: string | null;
+  room_photo_url?: string | null;
   total_requested_amount: number;
   total_approved_amount: number;
   total_rejected_amount: number;
+  ai_summary?: string | null;
+  ai_summary_generated_at?: string | null;
   submitted_at: string;
   company_id: string;
   insurance_companies?: {
@@ -384,6 +386,20 @@ export default function AgentReviewPage() {
               </div>
             </div>
 
+            {claim.ai_summary && (
+              <div className="bg-white rounded-lg shadow p-6">
+                <h2 className="text-lg font-semibold mb-4">Gemini Claim Summary</h2>
+                <div className="whitespace-pre-wrap text-sm leading-6 text-gray-700">
+                  {claim.ai_summary}
+                </div>
+                {claim.ai_summary_generated_at && (
+                  <p className="mt-4 text-xs text-gray-500">
+                    Generated on {formatDateTime(claim.ai_summary_generated_at)}
+                  </p>
+                )}
+              </div>
+            )}
+
             {/* Document Requests Section - Show for agent */}
             {documents.length > 0 && (
               <div className="bg-white rounded-lg shadow p-6">
@@ -507,26 +523,36 @@ export default function AgentReviewPage() {
             {/* Document Links */}
             <div className="bg-white rounded-lg shadow p-6">
               <h2 className="text-lg font-semibold mb-4">Documents</h2>
-              <div className="space-y-3">
-                <a
-                  href={claim.bill_file_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex items-center p-3 bg-gray-50 rounded-lg hover:bg-gray-100 transition"
-                >
-                  <FileText className="h-5 w-5 text-blue-600 mr-3" />
-                  <span className="text-sm font-medium">View Patient Bill</span>
-                </a>
-                <a
-                  href={claim.room_photo_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex items-center p-3 bg-gray-50 rounded-lg hover:bg-gray-100 transition"
-                >
-                  <FileText className="h-5 w-5 text-green-600 mr-3" />
-                  <span className="text-sm font-medium">View Room Photo</span>
-                </a>
-              </div>
+              {claim.bill_file_url || claim.room_photo_url ? (
+                <div className="space-y-3">
+                  {claim.bill_file_url && (
+                    <a
+                      href={claim.bill_file_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center p-3 bg-gray-50 rounded-lg hover:bg-gray-100 transition"
+                    >
+                      <FileText className="h-5 w-5 text-blue-600 mr-3" />
+                      <span className="text-sm font-medium">View Patient Bill</span>
+                    </a>
+                  )}
+                  {claim.room_photo_url && (
+                    <a
+                      href={claim.room_photo_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center p-3 bg-gray-50 rounded-lg hover:bg-gray-100 transition"
+                    >
+                      <FileText className="h-5 w-5 text-green-600 mr-3" />
+                      <span className="text-sm font-medium">View Room Photo</span>
+                    </a>
+                  )}
+                </div>
+              ) : (
+                <p className="text-sm text-gray-500">
+                  No uploaded documents are attached to this claim.
+                </p>
+              )}
             </div>
 
             {/* Summary */}

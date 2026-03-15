@@ -2,7 +2,7 @@ import { GoogleGenerativeAI } from '@google/generative-ai';
 
 // Initialize Gemini
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY!);
-const model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
+const model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash' });
 
 export interface ExtractedBillData {
   patientName?: string;
@@ -19,6 +19,34 @@ export interface ExtractedBillData {
   totalAmount: number;
   rawText: string;
   mappedFields?: Record<string, number>;
+}
+
+export interface ClaimSummaryInput {
+  companyId: string;
+  patientName: string;
+  patientDob: string;
+  patientGender: string;
+  patientPhone: string;
+  patientEmail?: string;
+  policyNumber: string;
+  patientAddress?: string;
+  admissionDate: string;
+  dischargeDate?: string;
+  admissionType: string;
+  staffName: string;
+  staffDesignation: string;
+  staffPhone: string;
+  staffEmail: string;
+  medicalCharges: Array<{
+    category: string;
+    subcategory: string;
+    fieldName: string;
+    requestedAmount: number;
+    status: string;
+  }>;
+  totalRequested: number;
+  billFileUrl?: string;
+  roomPhotoUrl?: string;
 }
 
 export class GeminiClient {
@@ -128,6 +156,47 @@ export class GeminiClient {
       }
       
       throw new Error(`Failed to extract bill data: ${errorMessage}`);
+    }
+  }
+
+  async generateClaimSummary(params: {
+    claimData: ClaimSummaryInput;
+  }): Promise<string> {
+    try {
+      const prompt = `
+        You are helping an insurance agent review a hospital claim submission.
+
+        Use only the structured hospital-entered claim data below to create a concise review summary.
+        Do not invent facts that are not present in the claim data.
+
+        Claim data:
+        ${JSON.stringify(params.claimData, null, 2)}
+
+        Return plain text only with these sections:
+        1. Claim overview
+        2. Patient and admission details
+        3. Billing highlights
+        4. Review considerations
+
+        Keep it clear, factual, and useful for an insurance agent.
+      `;
+
+      const result = await model.generateContent(prompt);
+
+      const response = await result.response;
+      return response.text().trim();
+    } catch (error) {
+      let errorMessage = 'Unknown error occurred';
+
+      if (error instanceof Error) {
+        errorMessage = error.message;
+      } else if (typeof error === 'string') {
+        errorMessage = error;
+      } else if (error && typeof error === 'object' && 'message' in error) {
+        errorMessage = String((error as any).message);
+      }
+
+      throw new Error(`Failed to generate claim summary: ${errorMessage}`);
     }
   }
   

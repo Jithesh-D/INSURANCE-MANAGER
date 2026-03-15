@@ -4,8 +4,6 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import FileUpload from '@/components/common/FileUpload';
-import { useGemini } from '@/hooks/useGemini';
-import { useUpload } from '@/hooks/useUpload';
 import { Loader2, ArrowLeft, ArrowRight, Check } from 'lucide-react';
 import toast from 'react-hot-toast';
 import type { MedicalChargeItem } from '@/types/claim';
@@ -39,84 +37,52 @@ export default function SubmitClaimPage() {
   });
   const [formData, setFormData] = useState<any>(null);
 
-  const { extractBillData, isLoading: isExtractingBill } = useGemini();
-  const { uploadFile, isUploading } = useUpload();
-
   const handleBillUpload = async (file: File) => {
     setBillFile(file);
-    
-    // Automatically start extraction
-    setIsExtracting(true);
-    try {
-      toast.loading('Extracting bill data with Gemini AI...', { id: 'extract' });
-      
-      const result = await extractBillData(file);
-      
-      // Update medical charges with extracted amounts
-      if (result.mappedFields) {
-        setMedicalCharges(prev => 
-          prev.map(charge => {
-            const extractedAmount = result.mappedFields?.[charge.fieldName];
-            if (extractedAmount && extractedAmount > 0) {
-              return {
-                ...charge,
-                requestedAmount: extractedAmount
-              };
-            }
-            return charge;
-          })
-        );
-      }
-      
-      toast.success('Bill data extracted successfully!', { id: 'extract' });
-      
-      // Move to next step
-      setCurrentStep('form');
-      
-    } catch (error: any) {
-      console.error('Extraction error:', error);
-      toast.error(`Extraction failed: ${error.message}`, { id: 'extract' });
-      
-      // Still allow manual entry
-      toast((t) => (
-        <div className="flex items-center">
-          <span>You can still proceed with manual entry</span>
-          <button
-            onClick={() => {
-              toast.dismiss(t.id);
-              setCurrentStep('form');
-            }}
-            className="ml-2 px-3 py-1 bg-blue-600 text-white rounded-md text-sm"
-          >
-            Continue
-          </button>
-        </div>
-      ), { duration: 8000 });
-    } finally {
-      setIsExtracting(false);
+  };
+
+  const generateClaimSummary = async (claimData: any) => {
+    const response = await fetch('/api/gemini/claim-summary', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ claimData }),
+    });
+
+    const result = await response.json();
+
+    if (!response.ok) {
+      throw new Error(result.error || 'Failed to generate claim summary');
     }
+
+    return result.summary as string;
   };
 
   const handleSubmit = async (data: any) => {
+    setIsExtracting(true);
+
     try {
       toast.loading('Submitting claim...', { id: 'submit' });
-      
-      if (!billFile || !roomPhoto) {
-        throw new Error('Please upload both bill and room photo');
-      }
-      
-      // Upload files with correct bucket types
-      const billUrl = await uploadFile(billFile, 'bills');
-      const roomPhotoUrl = await uploadFile(roomPhoto, 'room-photos');
       
       // Prepare claim data
       const claimData = {
         ...data,
-        billFileUrl: billUrl,
-        roomPhotoUrl: roomPhotoUrl,
+        billFileUrl: null,
+        roomPhotoUrl: null,
         medicalCharges: medicalCharges.filter(c => c.requestedAmount > 0),
         totalRequested: medicalCharges.reduce((sum, c) => sum + (c.requestedAmount || 0), 0)
       };
+
+      try {
+        toast.loading('Generating Gemini summary for the insurance agent...', { id: 'summary' });
+        const aiSummary = await generateClaimSummary(claimData);
+        if (aiSummary) {
+          claimData.aiSummary = aiSummary;
+        }
+        toast.success('Gemini summary generated.', { id: 'summary' });
+      } catch (summaryError: any) {
+        console.error('Claim summary generation error:', summaryError);
+        toast.error(`Summary skipped: ${summaryError.message}`, { id: 'summary' });
+      }
       
       // Submit to API
       const response = await fetch('/api/claims', {
@@ -140,6 +106,8 @@ export default function SubmitClaimPage() {
     } catch (error: any) {
       console.error('Submission error:', error);
       toast.error(`Submission failed: ${error.message}`, { id: 'submit' });
+    } finally {
+      setIsExtracting(false);
     }
   };
 
@@ -224,7 +192,7 @@ export default function SubmitClaimPage() {
               <div className="space-y-6">
                 <FileUpload
                   label="Patient Bill"
-                  description="Upload bill for AI extraction (PDF or Image, max 50MB)"
+                  description="Upload patient bill (PDF or Image, max 50MB)"
                   onFileUpload={handleBillUpload}
                   onFileRemove={() => setBillFile(null)}
                   value={billFile}
@@ -234,12 +202,12 @@ export default function SubmitClaimPage() {
                   }}
                 />
 
-                {(isExtracting || isExtractingBill) && (
+                {isExtracting && (
                   <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
                     <div className="flex items-center">
                       <Loader2 className="h-5 w-5 text-blue-600 animate-spin mr-3" />
                       <div>
-                        <p className="text-sm font-medium text-blue-800">Extracting bill data with Gemini AI...</p>
+                        <p className="text-sm font-medium text-blue-800">Preparing claim data...</p>
                         <p className="text-xs text-blue-600 mt-1">This may take a few seconds</p>
                       </div>
                     </div>
@@ -261,14 +229,6 @@ export default function SubmitClaimPage() {
               <div className="mt-8 flex justify-end">
                 <button
                   onClick={() => {
-                    if (!billFile) {
-                      toast.error('Please upload patient bill');
-                      return;
-                    }
-                    if (!roomPhoto) {
-                      toast.error('Please upload room photo (required for fraud prevention)');
-                      return;
-                    }
                     setCurrentStep('form');
                   }}
                   className="inline-flex items-center px-6 py-3 bg-blue-600 text-white font-medium rounded-lg hover:bg-blue-700 transition"
@@ -326,13 +286,13 @@ export default function SubmitClaimPage() {
                   
                   <button
                     onClick={() => handleSubmit(formData)}
-                    disabled={isUploading}
+                    disabled={isExtracting}
                     className="inline-flex items-center px-6 py-3 bg-green-600 text-white font-medium rounded-lg hover:bg-green-700 transition disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    {isUploading ? (
+                    {isExtracting ? (
                       <>
                         <Loader2 className="animate-spin mr-2 h-5 w-5" />
-                        Submitting...
+                        Processing...
                       </>
                     ) : (
                       <>

@@ -27,9 +27,9 @@ async function testGemini() {
     console.log('\n📤 Initializing Gemini...');
     const genAI = new GoogleGenerativeAI(GEMINI_API_KEY);
     
-    // Try with gemini-1.5-flash model
-    console.log('📤 Testing gemini-1.5-flash model...');
-    const model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
+    // Try with gemini-2.5-flash model
+    console.log('📤 Testing gemini-2.5-flash model...');
+    const model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash' });
     
     console.log('📤 Sending test prompt...');
     const result = await model.generateContent('Say "Hello, Aikyam Healthcare Platform is working!" in exactly 5 words');

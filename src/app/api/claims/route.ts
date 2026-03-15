@@ -1,6 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createServerClient } from '@/lib/supabase/server';
-import { v4 as uuidv4 } from 'uuid';
+import {
+  createClaim,
+  createClaimItems,
+  createNotification,
+  createStatusHistory,
+  findCompanyByIdentifier,
+  hydrateClaim,
+  listClaims,
+} from '@/lib/firebase/repository';
 
 export const maxDuration = 30; // Maximum duration in seconds
 export const dynamic = 'force-dynamic';
@@ -8,7 +15,6 @@ export const dynamic = 'force-dynamic';
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
-    const supabase = createServerClient();
 
     console.log('Received claim data:', body);
 
@@ -16,8 +22,7 @@ export async function POST(request: NextRequest) {
     const requiredFields = [
       'companyId', 'patientName', 'patientDob', 'patientGender',
       'patientPhone', 'policyNumber', 'admissionDate', 'admissionType',
-      'staffName', 'staffDesignation', 'staffPhone', 'staffEmail',
-      'billFileUrl', 'roomPhotoUrl'
+      'staffName', 'staffDesignation', 'staffPhone', 'staffEmail'
     ];
 
     for (const field of requiredFields) {
@@ -30,33 +35,14 @@ export async function POST(request: NextRequest) {
     }
 
     // First, get the actual UUID for the insurance company
-    const { data: companyData, error: companyError } = await supabase
-      .from('insurance_companies')
-      .select('id')
-      .eq('code', body.companyId) // Assuming body.companyId contains the code like 'ACKO'
-      .single();
-
-    if (companyError || !companyData) {
-      console.error('Company lookup error:', companyError);
-      
-      // Try looking up by name if code fails
-      const { data: companyByName } = await supabase
-        .from('insurance_companies')
-        .select('id')
-        .ilike('name', `%${body.companyId}%`)
-        .single();
-
-      if (!companyByName) {
-        return NextResponse.json(
-          { error: `Insurance company not found: ${body.companyId}` },
-          { status: 404 }
-        );
-      }
-      
-      body.companyId = companyByName.id;
-    } else {
-      body.companyId = companyData.id;
+    const company = await findCompanyByIdentifier(body.companyId);
+    if (!company) {
+      return NextResponse.json(
+        { error: `Insurance company not found: ${body.companyId}` },
+        { status: 404 }
+      );
     }
+    body.companyId = company.id;
 
     // Generate claim number
     const claimNumber = `CLM-${new Date().getFullYear()}${String(new Date().getMonth() + 1).padStart(2, '0')}${String(new Date().getDate()).padStart(2, '0')}-${String(Math.floor(Math.random() * 10000)).padStart(4, '0')}`;
@@ -72,11 +58,10 @@ export async function POST(request: NextRequest) {
     console.log('Inserting claim with companyId:', body.companyId);
 
     // Insert claim
-    const { data: claim, error: claimError } = await supabase
-      .from('claims')
-      .insert({
+    const timestamp = new Date().toISOString();
+    const claim = await createClaim({
         claim_number: claimNumber,
-        company_id: body.companyId, // Now this should be a valid UUID
+        company_id: body.companyId,
         status: 'submitted',
         patient_name: body.patientName,
         patient_dob: body.patientDob,
@@ -95,18 +80,17 @@ export async function POST(request: NextRequest) {
         staff_email: body.staffEmail,
         bill_file_url: body.billFileUrl,
         room_photo_url: body.roomPhotoUrl,
-        total_requested_amount: body.totalRequested || 0
-      })
-      .select()
-      .single();
-
-    if (claimError) {
-      console.error('Claim insert error:', claimError);
-      return NextResponse.json(
-        { error: `Failed to create claim: ${claimError.message}` },
-        { status: 500 }
-      );
-    }
+        total_requested_amount: body.totalRequested || 0,
+        total_approved_amount: 0,
+        total_rejected_amount: 0,
+        ai_summary: body.aiSummary || null,
+        ai_summary_generated_at: body.aiSummary ? timestamp : null,
+        submitted_at: timestamp,
+        reviewed_at: null,
+        completed_at: null,
+        created_at: timestamp,
+        updated_at: timestamp
+      });
 
     // Insert claim items if provided
     if (body.medicalCharges && body.medicalCharges.length > 0) {
@@ -119,40 +103,38 @@ export async function POST(request: NextRequest) {
         status: 'pending'
       }));
 
-      const { error: itemsError } = await supabase
-        .from('claim_items')
-        .insert(itemsToInsert);
-
-      if (itemsError) {
-        console.error('Claim items insert error:', itemsError);
-        // Don't fail the whole request, just log the error
-      }
+      await createClaimItems(itemsToInsert.map((item: any) => ({
+        ...item,
+        approved_amount: 0,
+        rejected_amount: 0,
+        rejection_reason: null,
+        notes: null,
+        created_at: timestamp,
+        updated_at: timestamp
+      })));
     }
 
     // Create status history entry
-    await supabase
-      .from('claim_status_history')
-      .insert({
-        claim_id: claim.id,
-        status: 'submitted',
-        notes: 'Claim submitted by hospital'
-      });
+    await createStatusHistory({
+      claim_id: claim.id,
+      status: 'submitted',
+      notes: 'Claim submitted by hospital',
+      created_at: timestamp
+    });
 
     // Create notification for insurance company
-    await supabase
-      .from('notifications')
-      .insert({
-        user_type: 'agent',
-        user_identifier: body.companyId,
-        claim_id: claim.id,
-        title: 'New Claim Submitted',
-        message: `A new claim has been submitted for ${body.patientName}`
-      });
+    await createNotification({
+      user_type: 'agent',
+      user_identifier: body.companyId,
+      claim_id: claim.id,
+      title: 'New Claim Submitted',
+      message: `A new claim has been submitted for ${body.patientName}`
+    });
 
     return NextResponse.json({
       success: true,
       claimId: claim.id,
-      claimNumber: claim.claim_number
+      claimNumber
     });
 
   } catch (error: any) {
@@ -173,65 +155,40 @@ export async function GET(request: NextRequest) {
     const patientName = searchParams.get('patientName');
     const patientPhone = searchParams.get('patientPhone');
 
-    const supabase = createServerClient();
-    
-    let query = supabase
-      .from('claims')
-      .select(`
-        *,
-        insurance_companies (
-          id,
-          name,
-          code
-        ),
-        claim_items (*)
-      `)
-      .order('created_at', { ascending: false });
+    let claims = await listClaims();
 
     // Apply filters
     if (companyId) {
-      // Handle both UUID and code
-      if (companyId.includes('-')) { // Likely a UUID
-        query = query.eq('company_id', companyId);
+      const company = await findCompanyByIdentifier(companyId);
+      if (company) {
+        claims = claims.filter((claim) => claim.company_id === company.id);
+      } else if (companyId.includes('-')) {
+        claims = claims.filter((claim) => claim.company_id === companyId);
       } else {
-        // Try to get company by code first
-        const { data: company } = await supabase
-          .from('insurance_companies')
-          .select('id')
-          .eq('code', companyId.toUpperCase())
-          .single();
-        
-        if (company) {
-          query = query.eq('company_id', company.id);
-        }
+        claims = [];
       }
     }
     
     if (status) {
-      query = query.eq('status', status);
+      claims = claims.filter((claim) => claim.status === status);
     }
     
     if (claimNumber) {
-      query = query.ilike('claim_number', `%${claimNumber}%`);
+      const search = claimNumber.toLowerCase();
+      claims = claims.filter((claim) => (claim.claim_number || '').toLowerCase().includes(search));
     }
     
     if (patientName) {
-      query = query.ilike('patient_name', `%${patientName}%`);
+      const search = patientName.toLowerCase();
+      claims = claims.filter((claim) => (claim.patient_name || '').toLowerCase().includes(search));
     }
     
     if (patientPhone) {
-      query = query.ilike('patient_phone', `%${patientPhone}%`);
+      const search = patientPhone.toLowerCase();
+      claims = claims.filter((claim) => (claim.patient_phone || '').toLowerCase().includes(search));
     }
 
-    const { data, error } = await query;
-
-    if (error) {
-      console.error('Claims fetch error:', error);
-      return NextResponse.json(
-        { error: `Failed to fetch claims: ${error.message}` },
-        { status: 500 }
-      );
-    }
+    const data = await Promise.all(claims.map((claim) => hydrateClaim(claim)));
 
     return NextResponse.json({
       success: true,

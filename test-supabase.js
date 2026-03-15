@@ -1,31 +1,37 @@
-// test-supabase.js
 require('dotenv').config({ path: '.env.local' });
-const { createClient } = require('@supabase/supabase-js');
+const { initializeApp, cert } = require('firebase-admin/app');
+const { getFirestore } = require('firebase-admin/firestore');
 
-async function testSupabase() {
+async function testFirebase() {
   console.log('=' .repeat(60));
   console.log('🔍 TESTING SUPABASE CONNECTION');
   console.log('=' .repeat(60));
 
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  const projectId = process.env.FIREBASE_PROJECT_ID;
+  const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
 
-  console.log('Supabase URL:', supabaseUrl);
-  console.log('Supabase Key:', supabaseKey ? supabaseKey.substring(0, 10) + '...' : 'Not set');
+  const privateKey = process.env.FIREBASE_PRIVATE_KEY?.replace(/\\n/g, '\n');
+  console.log('Project ID:', projectId);
 
-  if (!supabaseUrl || !supabaseKey) {
-    console.error('❌ Missing Supabase credentials in .env.local');
+  if (!projectId || !clientEmail || !privateKey) {
+    console.error('Missing Firebase credentials in .env.local');
     console.log('\nPlease add these to your .env.local:');
-    console.log('NEXT_PUBLIC_SUPABASE_URL=https://your-project-id.supabase.co');
-    console.log('NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key');
+    console.log('FIREBASE_PROJECT_ID=your-project-id');
+    console.log('FIREBASE_CLIENT_EMAIL=your-service-account-email');
     return;
   }
 
   try {
-    const supabase = createClient(supabaseUrl, supabaseKey);
+    initializeApp({
+      credential: cert({
+        projectId,
+        clientEmail,
+        privateKey,
+      }),
+    });
     
-    // Test connection by trying to list buckets
-    const { data: buckets, error } = await supabase.storage.listBuckets();
+    const db = getFirestore();
+    const snapshot = await db.collection('insurance_companies').limit(1).get();
 
     if (error) {
       console.error('❌ Connection failed:', error.message);

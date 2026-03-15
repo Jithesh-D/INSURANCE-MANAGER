@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createServerClient } from '@/lib/supabase/server';
+import {
+  createStatusHistory,
+  findClaimByIdentifier,
+  listStatusHistoryByClaimId,
+  updateClaim,
+} from '@/lib/firebase/repository';
 
 export const maxDuration = 30;
 export const dynamic = 'force-dynamic';
@@ -10,61 +15,29 @@ export async function PATCH(
 ) {
   try {
     const body = await request.json();
-    const supabase = createServerClient();
     const { id } = params;
     const { status, notes, agentId } = body;
 
-    // Get the claim ID (handle both UUID and claim number)
-    let claimId = id;
-    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    
-    if (!uuidRegex.test(id)) {
-      const { data: claim, error: claimError } = await supabase
-        .from('claims')
-        .select('id')
-        .eq('claim_number', id)
-        .single();
-
-      if (claimError || !claim) {
-        return NextResponse.json(
-          { error: 'Claim not found' },
-          { status: 404 }
-        );
-      }
-      claimId = claim.id;
-    }
-
-    // Update claim status
-    const { error: updateError } = await supabase
-      .from('claims')
-      .update({
-        status: status,
-        updated_at: new Date().toISOString()
-      })
-      .eq('id', claimId);
-
-    if (updateError) {
-      console.error('Error updating claim status:', updateError);
+    const claim = await findClaimByIdentifier(id);
+    if (!claim) {
       return NextResponse.json(
-        { error: 'Failed to update claim status' },
-        { status: 500 }
+        { error: 'Claim not found' },
+        { status: 404 }
       );
     }
 
-    // Add status history
-    const { error: historyError } = await supabase
-      .from('claim_status_history')
-      .insert({
-        claim_id: claimId,
-        status: status,
-        notes: notes || `Status updated to ${status}`,
-        changed_by: agentId,
-        created_at: new Date().toISOString()
-      });
+    await updateClaim(claim.id, {
+      status,
+      updated_at: new Date().toISOString()
+    });
 
-    if (historyError) {
-      console.error('Error adding status history:', historyError);
-    }
+    await createStatusHistory({
+      claim_id: claim.id,
+      status,
+      notes: notes || `Status updated to ${status}`,
+      changed_by: agentId,
+      created_at: new Date().toISOString()
+    });
 
     return NextResponse.json({
       success: true,
@@ -85,47 +58,18 @@ export async function GET(
   { params }: { params: { id: string } }
 ) {
   try {
-    const supabase = createServerClient();
     const { id } = params;
-
-    // Get the claim ID
-    let claimId = id;
-    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    
-    if (!uuidRegex.test(id)) {
-      const { data: claim, error: claimError } = await supabase
-        .from('claims')
-        .select('id')
-        .eq('claim_number', id)
-        .single();
-
-      if (claimError || !claim) {
-        return NextResponse.json(
-          { error: 'Claim not found' },
-          { status: 404 }
-        );
-      }
-      claimId = claim.id;
-    }
-
-    // Get status history
-    const { data: history, error: historyError } = await supabase
-      .from('claim_status_history')
-      .select('*')
-      .eq('claim_id', claimId)
-      .order('created_at', { ascending: false });
-
-    if (historyError) {
-      console.error('Error fetching status history:', historyError);
+    const claim = await findClaimByIdentifier(id);
+    if (!claim) {
       return NextResponse.json(
-        { error: 'Failed to fetch status history' },
-        { status: 500 }
+        { error: 'Claim not found' },
+        { status: 404 }
       );
     }
 
     return NextResponse.json({
       success: true,
-      history: history || []
+      history: await listStatusHistoryByClaimId(claim.id)
     });
 
   } catch (error: any) {

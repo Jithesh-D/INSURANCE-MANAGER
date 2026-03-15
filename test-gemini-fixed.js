@@ -13,8 +13,8 @@ async function testGemini() {
     const genAI = new GoogleGenerativeAI(GEMINI_API_KEY);
     
     // Try the latest stable model
-    console.log('\n📤 Testing gemini-1.5-flash...');
-    const model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
+    console.log('\n📤 Testing gemini-2.5-flash...');
+    const model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash' });
     
     const result = await model.generateContent('Say "Gemini API is working now!" in 5 words');
     const response = await result.response;

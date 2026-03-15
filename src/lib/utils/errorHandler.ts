@@ -21,7 +21,7 @@ export const handleApiError = (error: any) => {
     };
   }
 
-  // Handle Supabase errors
+  // Handle common backend errors
   if (error.code) {
     switch (error.code) {
       case '23505':

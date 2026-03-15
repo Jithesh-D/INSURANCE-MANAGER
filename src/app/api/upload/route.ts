@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createServerClient } from '@/lib/supabase/server';
+import { uploadBuffer } from '@/lib/firebase/repository';
 import { v4 as uuidv4 } from 'uuid';
 
 export const maxDuration = 60; // Maximum duration in seconds
@@ -25,7 +25,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Map bucket names to actual Supabase bucket names
+    // Map incoming upload targets to Firebase Storage folders
     const bucketMap: Record<string, string> = {
       'bills': 'medical-bills',
       'room-photos': 'room-photos',
@@ -60,56 +60,28 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    console.log('Creating Supabase client...');
-    const supabase = createServerClient();
-    
     // Generate unique filename
     const fileExt = file.name.split('.').pop();
     const fileName = `${uuidv4()}.${fileExt}`;
-    const filePath = fileName;
+    const filePath = `${actualBucket}/${fileName}`;
 
     // Convert file to buffer
     const bytes = await file.arrayBuffer();
     const buffer = Buffer.from(bytes);
 
-    console.log(`Uploading to bucket: ${actualBucket}, path: ${filePath}`);
+    console.log(`Uploading to Firebase Storage path: ${filePath}`);
+    const uploaded = await uploadBuffer({
+      buffer,
+      contentType: file.type,
+      destination: filePath,
+    });
 
-    // Upload to Supabase Storage
-    const { data, error: uploadError } = await supabase.storage
-      .from(actualBucket)
-      .upload(filePath, buffer, {
-        contentType: file.type,
-        cacheControl: '3600',
-        upsert: false
-      });
-
-    if (uploadError) {
-      console.error('Upload error:', uploadError);
-      
-      if (uploadError.message.includes('Bucket not found')) {
-        return NextResponse.json(
-          { error: `Bucket '${actualBucket}' not found. Please create it in Supabase dashboard.` },
-          { status: 404 }
-        );
-      }
-      
-      return NextResponse.json(
-        { error: `Upload failed: ${uploadError.message}` },
-        { status: 500 }
-      );
-    }
-
-    // Get public URL
-    const { data: { publicUrl } } = supabase.storage
-      .from(actualBucket)
-      .getPublicUrl(filePath);
-
-    console.log('Upload successful, public URL:', publicUrl);
+    console.log('Upload successful, public URL:', uploaded.publicUrl);
 
     return NextResponse.json({
       success: true,
-      filePath: data.path,
-      publicUrl
+      filePath: uploaded.path,
+      publicUrl: uploaded.publicUrl,
     });
 
   } catch (error: any) {

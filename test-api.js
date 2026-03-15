@@ -15,9 +15,9 @@ async function testGemini() {
   try {
     const genAI = new GoogleGenerativeAI(apiKey);
     
-    // Test with gemini-1.5-flash
-    console.log('\n📤 Testing gemini-1.5-flash model...');
-    const model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
+    // Test with gemini-2.5-flash
+    console.log('\n📤 Testing gemini-2.5-flash model...');
+    const model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash' });
     
     console.log('📤 Sending test prompt...');
     const result = await model.generateContent('Say "Hello from Aikyam!" in 3 words');

@@ -1,5 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createServerClient } from '@/lib/supabase/server';
+import {
+  createDocumentRequests,
+  createOrUpdateAgentByEmail,
+  createReviewNote,
+  createStatusHistory,
+  findClaimByIdentifier,
+  listClaimItemsByClaimId,
+  updateClaim,
+  updateClaimItem,
+} from '@/lib/firebase/repository';
 
 export const maxDuration = 30;
 export const dynamic = 'force-dynamic';
@@ -35,120 +44,70 @@ export async function POST(
 
     console.log('Processing review with action:', action);
 
-    const supabase = createServerClient();
-
-    // Get the claim ID (handle both UUID and claim number)
-    let claimId = params.id;
-    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    
-    if (!uuidRegex.test(params.id)) {
-      const { data: claim, error: claimError } = await supabase
-        .from('claims')
-        .select('id')
-        .eq('claim_number', params.id)
-        .single();
-
-      if (claimError || !claim) {
-        return NextResponse.json(
-          { error: 'Claim not found' },
-          { status: 404 }
-        );
-      }
-      claimId = claim.id;
+    const claim = await findClaimByIdentifier(params.id);
+    if (!claim) {
+      return NextResponse.json(
+        { error: 'Claim not found' },
+        { status: 404 }
+      );
     }
+
+    const claimId = claim.id;
 
     // First, create or get agent with all credentials
     let agentId = null;
     if (agentEmail) {
-      // Check if agent already exists
-      const { data: existingAgent } = await supabase
-        .from('agents')
-        .select('*')
-        .eq('email', agentEmail)
-        .single();
-
-      if (existingAgent) {
-        agentId = existingAgent.id;
-        // Update existing agent with latest info
-        await supabase
-          .from('agents')
-          .update({
-            name: agentName,
-            phone: agentPhone,
-            updated_at: new Date().toISOString()
-          })
-          .eq('id', agentId);
-      } else {
-        // Create new agent
-        const { data: newAgent, error: createError } = await supabase
-          .from('agents')
-          .insert({
-            name: agentName,
-            email: agentEmail,
-            phone: agentPhone,
-            company_id: companyId,
-            created_at: new Date().toISOString(),
-            updated_at: new Date().toISOString()
-          })
-          .select('id')
-          .single();
-
-        if (createError) {
-          console.error('Error creating agent:', createError);
-        } else {
-          agentId = newAgent?.id;
-        }
-      }
+      const agent = await createOrUpdateAgentByEmail({
+        company_id: companyId,
+        email: agentEmail,
+        name: agentName,
+        phone: agentPhone,
+      });
+      agentId = agent.id;
     }
 
     // Handle document requests first (if any)
     if (documentRequests && documentRequests.length > 0) {
-      for (const docRequest of documentRequests) {
-        await supabase
-          .from('document_requests')
-          .insert({
-            claim_id: claimId,
-            requested_by: agentId,
-            document_type: docRequest.documentType,
-            description: docRequest.description,
-            status: 'pending',
-            created_at: new Date().toISOString(),
-            updated_at: new Date().toISOString()
-          });
-      }
+      const timestamp = new Date().toISOString();
+      await createDocumentRequests(
+        documentRequests.map((docRequest: any) => ({
+          claim_id: claimId,
+          requested_by: agentId,
+          document_type: docRequest.documentType,
+          description: docRequest.description,
+          status: 'pending',
+          submitted_url: null,
+          submitted_at: null,
+          created_at: timestamp,
+          updated_at: timestamp,
+        }))
+      );
 
       // If this is just a document request (no approval/rejection yet)
       if (action === 'request_documents') {
-        await supabase
-          .from('claims')
-          .update({
-            status: 'documents_requested',
-            agent_id: agentId,
-            updated_at: new Date().toISOString()
-          })
-          .eq('id', claimId);
+        await updateClaim(claimId, {
+          status: 'documents_requested',
+          agent_id: agentId,
+          updated_at: new Date().toISOString()
+        });
 
         // Add status history
-        await supabase
-          .from('claim_status_history')
-          .insert({
-            claim_id: claimId,
-            status: 'documents_requested',
-            notes: `Additional documents requested by ${agentName}`,
-            created_at: new Date().toISOString()
-          });
+        await createStatusHistory({
+          claim_id: claimId,
+          status: 'documents_requested',
+          notes: `Additional documents requested by ${agentName}`,
+          created_at: new Date().toISOString()
+        });
 
         // Add review notes
         if (reviewNotes) {
-          await supabase
-            .from('review_notes')
-            .insert({
-              claim_id: claimId,
-              agent_id: agentId,
-              notes: reviewNotes,
-              is_private: false,
-              created_at: new Date().toISOString()
-            });
+          await createReviewNote({
+            claim_id: claimId,
+            agent_id: agentId,
+            notes: reviewNotes,
+            is_private: false,
+            created_at: new Date().toISOString()
+          });
         }
 
         return NextResponse.json({
@@ -162,24 +121,18 @@ export async function POST(
     // Update claim items with approved/rejected amounts
     if (items && items.length > 0) {
       for (const item of items) {
-        await supabase
-          .from('claim_items')
-          .update({
-            approved_amount: item.approved_amount,
-            rejected_amount: item.rejected_amount,
-            rejection_reason: item.rejection_reason,
-            status: item.status,
-            updated_at: new Date().toISOString()
-          })
-          .eq('id', item.id);
+        await updateClaimItem(item.id, {
+          approved_amount: item.approved_amount,
+          rejected_amount: item.rejected_amount,
+          rejection_reason: item.rejection_reason,
+          status: item.status,
+          updated_at: new Date().toISOString()
+        });
       }
     }
 
     // Calculate totals
-    const { data: updatedItems } = await supabase
-      .from('claim_items')
-      .select('*')
-      .eq('claim_id', claimId);
+    const updatedItems = await listClaimItemsByClaimId(claimId);
 
     const totalApproved = updatedItems?.reduce((sum, item) => sum + (item.approved_amount || 0), 0) || 0;
     const totalRejected = updatedItems?.reduce((sum, item) => sum + (item.rejected_amount || 0), 0) || 0;
@@ -213,41 +166,26 @@ export async function POST(
 
     console.log('Updating claim with:', claimUpdateData);
 
-    const { error: updateError } = await supabase
-      .from('claims')
-      .update(claimUpdateData)
-      .eq('id', claimId);
-
-    if (updateError) {
-      console.error('Error updating claim:', updateError);
-      return NextResponse.json(
-        { error: `Failed to update claim: ${updateError.message}` },
-        { status: 500 }
-      );
-    }
+    await updateClaim(claimId, claimUpdateData);
 
     // Add review notes
     if (reviewNotes) {
-      await supabase
-        .from('review_notes')
-        .insert({
-          claim_id: claimId,
-          agent_id: agentId,
-          notes: reviewNotes,
-          is_private: false,
-          created_at: new Date().toISOString()
-        });
+      await createReviewNote({
+        claim_id: claimId,
+        agent_id: agentId,
+        notes: reviewNotes,
+        is_private: false,
+        created_at: new Date().toISOString()
+      });
     }
 
     // Add status history
-    await supabase
-      .from('claim_status_history')
-      .insert({
-        claim_id: claimId,
-        status: finalStatus,
-        notes: statusNotes || `Claim ${finalStatus} by ${agentName}`,
-        created_at: new Date().toISOString()
-      });
+    await createStatusHistory({
+      claim_id: claimId,
+      status: finalStatus,
+      notes: statusNotes || `Claim ${finalStatus} by ${agentName}`,
+      created_at: new Date().toISOString()
+    });
 
     return NextResponse.json({
       success: true,
